@@ -21,7 +21,7 @@ PANEL_TILT_DEG = 25.0       # 屋根の傾斜角 [度]
 PANEL_AZIMUTH_DEG = 142.0   # パネルの方位角 [度] (10:30ピーク)
 
 # ---------------------------------------------------------
-# 地形（山影）考慮パラメータ (日照強度の補正用)
+# 地形（山影）考慮パラメータ (理論ポテンシャル計算用)
 # ---------------------------------------------------------
 MOUNTAIN_ELEVATION_THRESHOLD_DEG = 3.0
 
@@ -96,7 +96,7 @@ def get_solar_elevation(dt, lat=LATITUDE, lon=LONGITUDE):
 
 
 def get_raw_cos_incidence(dt, lat=LATITUDE, lon=LONGITUDE, tilt=PANEL_TILT_DEG, panel_azimuth=PANEL_AZIMUTH_DEG):
-    """パネルへの入射角の余弦 (0.0 〜 1.0) を返す（受光強度は山影でカットせず純粋な太陽位置で計算）"""
+    """パネルへの入射角の余弦 (0.0 〜 1.0) を返す"""
     elevation_deg = get_solar_elevation(dt, lat, lon)
     
     if elevation_deg <= 0:
@@ -133,7 +133,9 @@ def get_raw_cos_incidence(dt, lat=LATITUDE, lon=LONGITUDE, tilt=PANEL_TILT_DEG, 
         return max(0.0, cos_incidence)
 
 
+# ---------------------------------------------------------
 # 1. パワコンデータの読み込み
+# ---------------------------------------------------------
 csv_path = os.environ.get('CSV_FILENAME', 'パワコン_2026.csv')
 if not os.path.exists(csv_path):
     print(f"Error: {csv_path} が見つかりません。")
@@ -147,7 +149,7 @@ except:
 df['日時'] = pd.to_datetime(df['年月日'] + ' ' + df['時刻'])
 
 # ---------------------------------------------------------
-# アメダスデータの読み込みと前処理
+# 2. アメダスデータの読み込みと前処理
 # ---------------------------------------------------------
 amedas_path = os.environ.get('AMEDAS_FILENAME', 'アメダス_2026.csv')
 if os.path.exists(amedas_path):
@@ -173,12 +175,7 @@ if os.path.exists(amedas_path):
         df_amedas = df_amedas.dropna(subset=['日時']).copy()
         df_amedas[sun_col] = pd.to_numeric(df_amedas[sun_col], errors='coerce').fillna(0)
 
-        # アメダス日照強度（0〜100%）の算出
-        max_val = df_amedas[sun_col].max()
-        scale_base = max_val if max_val > 0 else 1.0
-        df_amedas['raw_日照強度'] = (df_amedas[sun_col] / scale_base * 100.0).clip(0, 100)
-
-        # 1時間遅れ補正
+        # 1時間遅れにシフト
         df_amedas['日時_shifted'] = df_amedas['日時'] - pd.Timedelta(hours=1)
 
         # 30分データへのマッチング
@@ -187,52 +184,61 @@ if os.path.exists(amedas_path):
 
         df = pd.merge_asof(
             df,
-            df_amedas[['日時_shifted', 'raw_日照強度']],
+            df_amedas[['日時_shifted', sun_col]],
             left_on='日時',
             right_on='日時_shifted',
             direction='nearest',
             tolerance=pd.Timedelta('1hour')
         )
-        df['raw_日照強度'] = df['raw_日照強度'].fillna(0.0)
+        
+        # アメダス実測値（生の日照時間）とデータ存在フラグ
+        df['amedas_exists'] = df[sun_col].notna()
+        df['amedas_sun_raw'] = df[sun_col].fillna(0.0)
     else:
-        df['raw_日照強度'] = 0.0
+        df['amedas_exists'] = False
+        df['amedas_sun_raw'] = 0.0
 else:
-    df['raw_日照強度'] = 0.0
+    df['amedas_exists'] = False
+    df['amedas_sun_raw'] = 0.0
 
 # ---------------------------------------------------------
-# 2. 受光強度および日照強度の第1軸スケール (0.0 〜 3.0 kWh) 換算
+# 3. 理論上の日照ポテンシャル算出と晴天率（真の係数）の算出
 # ---------------------------------------------------------
 # 生の受光係数 (0.0 〜 1.0)
 df['raw_受光係数'] = df['日時'].apply(get_raw_cos_incidence)
 
-# 理論上の日照可能時間（受光ポテンシャル）に基づく晴天率・積算遅れ補正ロジック
-def apply_theoretical_clearness_correction(row):
-    raw_sun = row['raw_日照強度']
-    raw_coef = row['raw_受光係数']
-    elevation = get_solar_elevation(row['日時'])
-    
-    # 地平線以下なら 0
-    if elevation <= 0:
+# 各時刻の太陽高度を算出
+df['太陽高度'] = df['日時'].apply(get_solar_elevation)
+
+# 【ご提案ロジック】各点ごとの「理論上の日照可能ポテンシャル」を算出
+# 山影しきい値を超える太陽高度があり、かつ受光ポテンシャルがあるコマをベースにする
+def calc_theoretical_potential(row):
+    elevation = row['太陽高度']
+    coef = row['raw_受光係数']
+    # 山影内（しきい値以下）や地平線以下はポテンシャル 0、それ以外は受光係数を基準とした理論最大値（最大1.0 = 60分相当）
+    if elevation <= MOUNTAIN_ELEVATION_THRESHOLD_DEG or coef <= 0.0:
         return 0.0
-        
-    # 朝方の山影帯において、アメダスの1時間積算ラグで値が過小評価されている場合、
-    # 理論上の受光ポテンシャル（raw_coef）を分母・基準とした晴天率ベースで補正する
-    # ※受光係数がしっかり立ち上がっている（光が当たっている）時間帯なのにアメダスが低い場合、
-    #  その日の天候に応じたポテンシャルまで日照強度を持ち上げる
-    if raw_coef > 0.05:
-        # 理論上の受光係数カーブに連動した下限フロアを設けて積算遅れを相殺
-        effective_sun = max(raw_sun, raw_coef * 100.0)
-        return effective_sun
-        
-    return raw_sun
+    return coef
 
-if 'raw_日照強度' in df.columns:
-    df['補正日照強度_%'] = df.apply(apply_theoretical_clearness_correction, axis=1)
-else:
-    df['補正日照強度_%'] = 0.0
+df['理論ポテンシャル'] = df.apply(calc_theoretical_potential, axis=1)
 
-# 実質日照強度 (0 〜 100%)
-df['実質日照強度_%'] = df['補正日照強度_%'] * df['raw_受光係数']
+# アメダス実績値の全体最大値（あるいは正規化スケール）を把握し、実績日照時間を「比率（0〜1）」に変換
+max_amedas_val = df['amedas_sun_raw'].max() if df['amedas_sun_raw'].max() > 0 else 1.0
+df['amedas_ratio'] = (df['amedas_sun_raw'] / max_amedas_val).clip(0, 1.0)
+
+# 【晴天率の算出】 アメダス実績比率 ÷ 理論ポテンシャル （分母が0またはアメダスデータがない場合は0）
+def calc_true_clearness(row):
+    if not row['amedas_exists'] or row['理論ポテンシャル'] <= 0.0:
+        return 0.0
+    
+    # 晴天率 = アメダス実績 / 理論ポテンシャル (最大1.0 = 100%)
+    ratio = row['amedas_ratio'] / row['理論ポテンシャル']
+    return min(1.0, max(0.0, ratio))
+
+df['真の晴天率'] = df.apply(calc_true_clearness, axis=1)
+
+# 実質日照強度_% (0 〜 100%) = 真の晴天率 × 受光係数 × 100
+df['実質日照強度_%'] = df['真の晴天率'] * df['raw_受光係数'] * 100.0
 
 # 第1軸 (0.0 〜 3.0) スケールへの換算
 df['日照強度_軸1'] = (df['実質日照強度_%'] / 100.0) * 3.0
@@ -252,7 +258,7 @@ df['買電コスト'] = df['買電電力量[kWh]'] * df['買電単価']
 
 
 # ---------------------------------------------------------
-# JSONデータの作成
+# 4. JSONデータの作成
 # ---------------------------------------------------------
 full_day_time_slots = [f"{h:02d}:{m:02d}" for h in range(24) for m in (0, 30)]
 
@@ -370,7 +376,7 @@ json_monthly_data = json.dumps(monthly_data, ensure_ascii=False)
 json_months = json.dumps(months, ensure_ascii=False)
 
 # ---------------------------------------------------------
-# 3. HTMLテンプレートの作成
+# 5. HTMLテンプレートの作成
 # ---------------------------------------------------------
 html_template = """<!DOCTYPE html>
 <html lang="ja">
@@ -559,7 +565,7 @@ html_template = """<!DOCTYPE html>
 <body>
     <div class="container">
         <div class="card">
-            <h1>☀️ 太陽光発電 収支ダッシュボード</h1>
+            <h1>☀️ 太陽光発電 収支モニタリング</h1>
             
             <div class="tabs">
                 <button class="tab-btn active" onclick="switchTab('daily')">日次 (24時間)</button>
@@ -921,4 +927,4 @@ html_content = html_template.replace('__JSON_DAILY_DATA__', json_daily_data) \
 with open('index.html', 'w', encoding='utf-8') as f:
     f.write(html_content)
 
-print("理論上の受光ポテンシャル基準の晴天率補正ロジックを組み込んだ index.html を生成しました！")
+print("理論ポテンシャル基準の真の晴天率算出ロジックを組み込んだ完全版 index.html を生成しました！")
