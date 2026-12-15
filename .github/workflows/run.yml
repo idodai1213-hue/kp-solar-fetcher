@@ -8,6 +8,7 @@ on:
 # GitHub Pages へのデプロイ権限を設定
 permissions:
   contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -127,3 +128,13 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Keep workflow alive (monthly commit)
+        run: |
+          # 毎月1日のUTC 00:00（JST 09:00）の実行時のみ空コミットをプッシュ
+          if [ "$(date -u +%d%H)" = "0100" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keep workflow alive ($(date -u +%Y-%m))"
+            git push origin HEAD:${GITHUB_REF#refs/heads/}
+          fi
