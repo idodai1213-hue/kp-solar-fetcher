@@ -132,7 +132,8 @@ jobs:
       - name: Keep workflow alive (monthly commit)
         run: |
           # 毎月1日のUTC 00:00（JST 09:00）の実行時のみ空コミットをプッシュ
-          if [ "$(date -u +%d%H)" = "0100" ]; then
+          #if [ "$(date -u +%d%H)" = "0100" ]; then
+          if true; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit --allow-empty -m "chore: keep workflow alive ($(date -u +%Y-%m))"
