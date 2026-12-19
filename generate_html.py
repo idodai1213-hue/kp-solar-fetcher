@@ -915,10 +915,17 @@ html_template = """<!DOCTYPE html>
                 barmode: 'relative'
             };
 
-            Plotly.newPlot('monthlyChartCenter', traces, layout, { responsive: true, displayModeBar: false, scrollZoom: false });
+              Plotly.newPlot('monthlyChartCenter', traces, layout, { responsive: true, displayModeBar: false, scrollZoom: false });
         }
 
         if (dates.length > 0) updateDailyChart();
+    </script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            });
+        }
     </script>
 </body>
 </html>
