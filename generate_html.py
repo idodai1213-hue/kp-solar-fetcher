@@ -383,11 +383,16 @@ html_template = """<!DOCTYPE html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>太陽光発電 収支モニタリング</title>
+    <link rel="manifest" href="./manifest.json">
     <link rel="apple-touch-icon" href="solar_dashboard_icon_light.png">
     <link rel="icon" type="image/png" href="solar_dashboard_icon_light.png">
     <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
     <style>
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
             margin: 0;
