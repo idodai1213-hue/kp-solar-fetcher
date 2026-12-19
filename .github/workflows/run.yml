@@ -109,6 +109,15 @@ jobs:
           
           # 生成された index.html を推測不能フォルダに移動
           mv index.html _site/dash-x9k2m7p4q/
+
+          # PWA ファイルを推測不能フォルダへコピー
+          for file in manifest.json sw.js solar_dashboard_icon_light.png; do
+            if [ -f "$file" ]; then
+              cp -f "$file" _site/dash-x9k2m7p4q/
+            else
+              echo "※ ${file} が見つかりませんでした（スキップ）"
+            fi
+          done
           
           # 検索エンジンインデックス拒否設定 (robots.txt)
           echo -e "User-agent: *\nDisallow: /" > _site/robots.txt
