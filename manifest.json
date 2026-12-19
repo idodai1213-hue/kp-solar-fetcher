@@ -1,0 +1,16 @@
+{
+  "name": "太陽光発電 収支モニタリング",
+  "short_name": "Solar Dash",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./solar_dashboard_icon_light.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
